@@ -53,8 +53,9 @@ const seedProject = (
       leaderId,
       name: options.name ?? "MOP",
       description: "개발자 팀 매칭 플랫폼",
-      duration: "M3_TO_6",
+      duration: 6,
       meetingType: "ONLINE",
+      purpose: "PORTFOLIO",
       techStacks: { create: (options.techStacks ?? []).map((t) => ({ techStackId: t.id })) },
       positions: {
         create: (options.positions ?? []).map((p) => ({ positionId: p.position.id, capacity: p.capacity })),
@@ -81,7 +82,7 @@ const projectState = async (projectId: string) => ({
 
 beforeEach(async () => {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "ProjectMember", "ProjectPosition", "ProjectTechStack", "Project", "TechStack", "Position", "User" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "project_members", "project_positions", "project_tech_stacks", "projects", "tech_stacks", "positions", "users" RESTART IDENTITY CASCADE',
   );
 });
 
@@ -271,8 +272,9 @@ describe("US4 관리자가 태그를 삭제해도 프로젝트는 남는다", ()
         id: project.id,
         name: "MOP",
         description: "개발자 팀 매칭 플랫폼",
-        duration: "M3_TO_6",
+        duration: 6,
         meetingType: "ONLINE",
+        purpose: "PORTFOLIO",
         leader: { id: leader.id, nickname: "alice" },
         techStacks: [{ id: react.id, name: "React" }],
         positions: [],

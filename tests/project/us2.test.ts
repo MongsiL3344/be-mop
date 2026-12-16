@@ -62,8 +62,9 @@ const seedProject = async (
       leaderId,
       name: options.name ?? "MOP",
       description: options.description === undefined ? "개발자 팀 매칭 플랫폼" : options.description,
-      duration: "M3_TO_6",
+      duration: 6,
       meetingType: "ONLINE",
+      purpose: "PORTFOLIO",
       techStacks: { create: (options.techStacks ?? []).map((t) => ({ techStackId: t.id })) },
       positions: {
         create: (options.positions ?? []).map((p) => ({ positionId: p.position.id, capacity: p.capacity })),
@@ -88,7 +89,7 @@ const snapshot = async () => ({
 
 beforeEach(async () => {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "ProjectMember", "ProjectPosition", "ProjectTechStack", "Project", "TechStack", "Position", "User" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "project_members", "project_positions", "project_tech_stacks", "projects", "tech_stacks", "positions", "users" RESTART IDENTITY CASCADE',
   );
 });
 
@@ -116,8 +117,9 @@ describe("US2 프로젝트 상세를 조회한다", () => {
         id: project.id,
         name: "MOP",
         description: "개발자 팀 매칭 플랫폼",
-        duration: "M3_TO_6",
+        duration: 6,
         meetingType: "ONLINE",
+        purpose: "PORTFOLIO",
         leader: { id: user.id, nickname: "leader" },
         techStacks: [{ id: react.id, name: "React" }],
         positions: [
@@ -145,8 +147,9 @@ describe("US2 프로젝트 상세를 조회한다", () => {
         id: project.id,
         name: "빈 프로젝트",
         description: null,
-        duration: "M3_TO_6",
+        duration: 6,
         meetingType: "ONLINE",
+        purpose: "PORTFOLIO",
         leader: { id: user.id, nickname: "leader" },
         techStacks: [],
         positions: [],
