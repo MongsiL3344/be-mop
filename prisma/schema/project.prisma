@@ -30,6 +30,7 @@ model Project {
   positions  ProjectPosition[]
   techStacks ProjectTechStack[]
   members    ProjectMember[]
+  recruitments Recruitment[]
 
   @@map("projects")
 }
@@ -44,6 +45,7 @@ model ProjectPosition {
   project  Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   position Position        @relation(fields: [positionId], references: [id], onDelete: Cascade)
   members  ProjectMember[]
+  recruitmentPositions RecruitmentPosition[]
 
   // 한 프로젝트 안에서 마스터 포지션은 고유
   @@unique([projectId, positionId])
