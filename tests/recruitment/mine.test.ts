@@ -41,6 +41,7 @@ describe("GET /recruitments/mine 내 공고 기록", () => {
       title: "셋째",
       createdAt: expect.any(String),
       closedAt: null,
+      selectionConfirmedAt: null,
       deletedAt: null,
       project: { id: project.id, name: "MOP" },
       status: "OPEN",

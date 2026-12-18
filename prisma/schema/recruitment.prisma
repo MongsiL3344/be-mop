@@ -8,6 +8,7 @@ model Recruitment {
   bumpedAt    DateTime  @default(now()) @map("bumped_at") // 끌올 시각, 기본값은 등록 시각
   closedAt    DateTime? @map("closed_at") // null = 열린 공고
   deletedAt   DateTime? @map("deleted_at") // null = 삭제 안 됨
+  selectionConfirmedAt DateTime? @map("selection_confirmed_at") // 선발 확정 시각. 있으면 새 지원·재지원·수정·삭제를 막고 합류 제안이 진행 중
   editedAt    DateTime? @map("edited_at") // 마지막 수정 시각, null = 수정한 적 없음. 지원서를 수정 전/후로 나누는 기준
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @default(now()) @map("updated_at") // 조회 수 증가로 바뀌지 않도록 @updatedAt을 쓰지 않음, 수정 API에서만 직접 갱신

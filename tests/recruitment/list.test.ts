@@ -123,6 +123,7 @@ describe("GET /recruitments 공고 목록 조회", () => {
             viewCount: 0,
             bumpedAt: "2026-02-01T00:00:00.000Z",
             closedAt: null,
+            selectionConfirmedAt: null,
             editedAt: null,
             createdAt: newer.createdAt.toISOString(),
             project: {

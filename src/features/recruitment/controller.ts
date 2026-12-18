@@ -6,7 +6,8 @@ import {
   recruitmentIdParamSchema,
   updateRecruitmentSchema,
 } from "./dto/request.js";
-import { listRecruitmentApplications } from "../application/service.js";
+import { confirmSelectionSchema } from "../application/dto/request.js";
+import { confirmSelection, listRecruitmentApplications } from "../application/service.js";
 import {
   createRecruitment,
   deleteRecruitment,
@@ -36,6 +37,12 @@ recruitmentRouter.get("/mine", requireLogin, async (req, res) => {
 recruitmentRouter.get("/:id/applications", requireLogin, async (req, res) => {
   const { id } = recruitmentIdParamSchema.parse(req.params);
   res.json(await listRecruitmentApplications(req.userId, id));
+});
+
+// 팀장의 선발 확정: 합격자에게 합류 제안, 예비 번호 부여, 나머지 탈락
+recruitmentRouter.post("/:id/selection", requireLogin, async (req, res) => {
+  const { id } = recruitmentIdParamSchema.parse(req.params);
+  res.json(await confirmSelection(req.userId, id, confirmSelectionSchema.parse(req.body)));
 });
 
 // 비로그인 포함 누구나 조회

@@ -42,6 +42,9 @@ describe("GET /applications/:id 지원서 상세", () => {
         introduction: "안녕하세요, 백엔드 개발자입니다.",
         portfolioLinks: ["https://a.dev"],
         status: "SUBMITTED",
+        waitlistRank: null,
+        offeredAt: null,
+        offerExpiresAt: null,
         acceptedAt: null,
         createdAt: applied.body.createdAt,
         applicant: {
@@ -61,6 +64,7 @@ describe("GET /applications/:id 지원서 상세", () => {
           id: recruitmentId,
           title: "팀원 모집",
           closedAt: null,
+          selectionConfirmedAt: null,
           editedAt: null,
           deleted: false,
           project: { id: project.id, name: "MOP" },

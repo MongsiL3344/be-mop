@@ -145,6 +145,7 @@ describe("POST /recruitments 공고 등록", () => {
         viewCount: 0,
         bumpedAt: expect.stringMatching(ISO),
         closedAt: null,
+        selectionConfirmedAt: null,
         editedAt: null,
         createdAt: expect.stringMatching(ISO),
         updatedAt: expect.stringMatching(ISO),

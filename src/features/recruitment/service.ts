@@ -19,6 +19,7 @@ const recruitmentDetailSelect = {
   viewCount: true,
   bumpedAt: true,
   closedAt: true,
+  selectionConfirmedAt: true,
   editedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -85,7 +86,8 @@ const assertPositionsFit = async (projectId: string, positions: { projectPositio
 /**
  * 팀장이 자기 프로젝트에 공고를 등록한다. 열린 공고가 있으면 그 공고의 제출 지원서를 비활성으로 바꾸고 마감한 뒤 새 공고를 저장하며,
  * 모두 하나의 트랜잭션이다.
- * 검사 순서: 프로젝트 존재(404) → 팀장 여부(403) → 포지션 소속·모집 인원 상한(400) → 동시 등록 충돌(409)
+ * 선발이 진행 중인(선발 확정 뒤 아직 마감 전) 공고가 있으면 합류 제안이 꼬이지 않도록 새 공고를 막는다.
+ * 검사 순서: 프로젝트 존재(404) → 팀장 여부(403) → 선발 중인 공고(409) → 포지션 소속·모집 인원 상한(400) → 동시 등록 충돌(409)
  */
 export const createRecruitment = async (
   userId: string,
@@ -97,6 +99,11 @@ export const createRecruitment = async (
   });
   if (!project || project.deletedAt) throw httpError(404, "프로젝트를 찾을 수 없습니다");
   if (project.leaderId !== userId) throw httpError(403, "프로젝트 팀장만 공고를 등록할 수 있습니다");
+  const selecting = await prisma.recruitment.findFirst({
+    where: { projectId, closedAt: null, deletedAt: null, selectionConfirmedAt: { not: null } },
+    select: { id: true },
+  });
+  if (selecting) throw httpError(409, "선발이 진행 중인 공고가 있어 새 공고를 올릴 수 없습니다");
 
   await assertPositionsFit(projectId, positions);
 
@@ -104,12 +111,15 @@ export const createRecruitment = async (
     const recruitment = await prisma.$transaction(async (tx) => {
       // 기존 열린 공고의 제출 지원서는 더 이상 합격시킬 수 없으므로 비활성. 없으면 0건
       await tx.application.updateMany({
-        where: { status: "SUBMITTED", recruitment: { projectId, closedAt: null, deletedAt: null } },
+        where: {
+          status: "SUBMITTED",
+          recruitment: { projectId, closedAt: null, deletedAt: null, selectionConfirmedAt: null },
+        },
         data: { status: "INACTIVE" },
       });
       // 기존 열린 공고 마감. 없으면 0건
       await tx.recruitment.updateMany({
-        where: { projectId, closedAt: null, deletedAt: null },
+        where: { projectId, closedAt: null, deletedAt: null, selectionConfirmedAt: null },
         data: { closedAt: new Date() },
       });
       return tx.recruitment.create({
@@ -163,6 +173,7 @@ const recruitmentSummarySelect = {
   viewCount: true,
   bumpedAt: true,
   closedAt: true,
+  selectionConfirmedAt: true,
   editedAt: true,
   createdAt: true,
   project: {
@@ -229,7 +240,7 @@ export const listRecruitments = async ({ page, projectId }: ListRecruitmentsQuer
 const findOwnRecruitment = async (userId: string, id: string, forbiddenMessage: string) => {
   const recruitment = await prisma.recruitment.findFirst({
     where: { id, deletedAt: null, project: { deletedAt: null } },
-    select: { projectId: true, closedAt: true, project: { select: { leaderId: true } } },
+    select: { projectId: true, closedAt: true, selectionConfirmedAt: true, project: { select: { leaderId: true } } },
   });
   if (!recruitment) throw httpError(404, RECRUITMENT_NOT_FOUND);
   if (recruitment.project.leaderId !== userId) throw httpError(403, forbiddenMessage);
@@ -248,6 +259,7 @@ export const updateRecruitment = async (
 ) => {
   const recruitment = await findOwnRecruitment(userId, id, "프로젝트 팀장만 공고를 수정할 수 있습니다");
   if (recruitment.closedAt) throw httpError(409, "마감된 공고는 수정할 수 없습니다");
+  if (recruitment.selectionConfirmedAt) throw httpError(409, "선발을 확정한 공고는 수정할 수 없습니다");
   if (positions) await assertPositionsFit(recruitment.projectId, positions);
 
   const editedAt = new Date();
@@ -262,7 +274,7 @@ export const updateRecruitment = async (
       }
       // 확인 뒤 다른 요청이 마감·삭제했으면 0건 → 아래에서 409
       const { count } = await tx.recruitment.updateMany({
-        where: { id, closedAt: null, deletedAt: null },
+        where: { id, closedAt: null, deletedAt: null, selectionConfirmedAt: null },
         data: {
           ...(title !== undefined ? { title } : {}),
           ...(description !== undefined ? { description } : {}),
@@ -320,18 +332,25 @@ const notifyApplicantsOfEdit = async (
 };
 
 /**
- * 팀장이 공고를 삭제한다(deletedAt 기록, 데이터는 남김). 마감된 공고도 삭제할 수 있다.
- * 검사 순서: 공고 존재(404) → 팀장 여부(403). 제출 상태 지원서는 비활성으로 바꾸며, 삭제와 하나의 트랜잭션이다
+ * 팀장이 공고를 삭제한다(deletedAt 기록, 데이터는 남김). 마감된 공고도 삭제할 수 있지만, 선발이 진행 중인(선발 확정 뒤 마감 전) 공고는 막는다.
+ * 검사 순서: 공고 존재(404) → 팀장 여부(403) → 선발 중(409). 제출 상태 지원서는 비활성으로 바꾸며, 삭제와 하나의 트랜잭션이다
  */
 export const deleteRecruitment = async (userId: string, id: string) => {
-  await findOwnRecruitment(userId, id, "프로젝트 팀장만 공고를 삭제할 수 있습니다");
+  const recruitment = await findOwnRecruitment(userId, id, "프로젝트 팀장만 공고를 삭제할 수 있습니다");
+  if (recruitment.selectionConfirmedAt && !recruitment.closedAt) {
+    throw httpError(409, "선발이 진행 중인 공고는 삭제할 수 없습니다");
+  }
   await prisma.$transaction(async (tx) => {
-    // 확인 뒤 다른 요청이 먼저 삭제했으면 0건 → 404(트랜잭션 취소)
+    // 확인 뒤 다른 요청이 먼저 삭제했거나 선발을 확정했으면 0건 → 다시 확인해 404 또는 409(트랜잭션 취소)
     const { count } = await tx.recruitment.updateMany({
-      where: { id, deletedAt: null },
+      where: { id, deletedAt: null, OR: [{ selectionConfirmedAt: null }, { closedAt: { not: null } }] },
       data: { deletedAt: new Date() },
     });
-    if (count === 0) throw httpError(404, RECRUITMENT_NOT_FOUND);
+    if (count === 0) {
+      const current = await tx.recruitment.findUnique({ where: { id }, select: { deletedAt: true } });
+      if (!current || current.deletedAt) throw httpError(404, RECRUITMENT_NOT_FOUND);
+      throw httpError(409, "선발이 진행 중인 공고는 삭제할 수 없습니다");
+    }
     await tx.application.updateMany({
       where: { recruitmentId: id, status: "SUBMITTED" },
       data: { status: "INACTIVE" },
@@ -341,7 +360,7 @@ export const deleteRecruitment = async (userId: string, id: string) => {
 
 /**
  * 팀장 본인이 올린 공고 기록을 최신순으로 조회한다. 마감·삭제(취소)된 공고도 기록으로 남는다.
- * 상태: OPEN(모집 중) / CLOSED(마감) / CANCELED(취소됨 = 공고나 프로젝트가 삭제됨)
+ * 상태: OPEN(모집 중) / SELECTING(선발 중 = 선발 확정 뒤 마감 전) / CLOSED(마감) / CANCELED(취소됨 = 공고나 프로젝트가 삭제됨)
  */
 export const listMyRecruitments = async (userId: string) => {
   const rows = await prisma.recruitment.findMany({
@@ -352,16 +371,26 @@ export const listMyRecruitments = async (userId: string) => {
       title: true,
       createdAt: true,
       closedAt: true,
+      selectionConfirmedAt: true,
       deletedAt: true,
       project: { select: { id: true, name: true, deletedAt: true } },
     },
   });
+  const statusOf = (row: (typeof rows)[number]) => {
+    if (row.deletedAt || row.project.deletedAt) return "CANCELED";
+    if (row.closedAt) return "CLOSED";
+    return row.selectionConfirmedAt ? "SELECTING" : "OPEN";
+  };
   return {
-    items: rows.map(({ deletedAt, project, ...row }) => ({
-      ...row,
-      deletedAt,
-      project: { id: project.id, name: project.name },
-      status: deletedAt || project.deletedAt ? "CANCELED" : row.closedAt ? "CLOSED" : "OPEN",
+    items: rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      createdAt: row.createdAt,
+      closedAt: row.closedAt,
+      selectionConfirmedAt: row.selectionConfirmedAt,
+      deletedAt: row.deletedAt,
+      project: { id: row.project.id, name: row.project.name },
+      status: statusOf(row),
     })),
   };
 };

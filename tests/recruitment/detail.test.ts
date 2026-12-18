@@ -122,6 +122,7 @@ describe("GET /recruitments/:id 공고 상세 조회", () => {
         viewCount: 1,
         bumpedAt: recruitment.bumpedAt.toISOString(),
         closedAt: null,
+        selectionConfirmedAt: null,
         editedAt: null,
         createdAt: recruitment.createdAt.toISOString(),
         updatedAt: recruitment.updatedAt.toISOString(),

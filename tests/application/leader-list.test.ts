@@ -28,11 +28,22 @@ describe("GET /recruitments/:id/applications 팀장용 지원서 표", () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
-        recruitment: { id: recruitmentId, title: "팀원 모집", editedAt: null },
+        recruitment: {
+          id: recruitmentId,
+          title: "팀원 모집",
+          editedAt: null,
+          selectionConfirmedAt: null,
+          positions: [
+            { projectPositionId: frontendPP.id, name: "Frontend", count: 1 },
+            { projectPositionId: backendPP.id, name: "백엔드", count: 2 },
+          ],
+        },
         items: [
           {
             id: second.body.id,
             status: "SUBMITTED",
+            waitlistRank: null,
+            offerExpiresAt: null,
             createdAt: second.body.createdAt,
             applicant: { id: userB.id, nickname: "b", deleted: false },
             position: { projectPositionId: frontendPP.id, name: "Frontend" },

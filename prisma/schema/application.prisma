@@ -1,6 +1,9 @@
 enum ApplicationStatus {
   SUBMITTED // 제출(검토 대기)
-  ACCEPTED // 합격(팀원으로 합류함)
+  OFFERED // 합격. 합류 제안을 보내고 응답을 기다림
+  WAITLISTED // 예비 합격. waitlistRank 순서로 제안 차례를 기다림
+  REJECTED // 탈락. 선발되지 않았거나 예비 차례가 오지 않음
+  ACCEPTED // 합류 제안을 수락해 팀원이 됨
   INACTIVE // 비활성. 공고가 마감(새 공고로 교체)되거나 삭제되어 더 이상 합격시킬 수 없음
   REPLACED // 대체됨. 공고 수정 뒤 같은 사람이 다시 지원해 새 지원서로 바뀜. 팀장에게는 보이지 않음
 }
@@ -14,6 +17,9 @@ model Application {
   introduction      String // 지원자의 자기소개
   portfolioLinks    String[]          @default([]) @map("portfolio_links") // http(s) 링크 0~5개
   status            ApplicationStatus @default(SUBMITTED)
+  waitlistRank      Int?              @map("waitlist_rank") // 예비 번호(포지션별 1부터). WAITLISTED일 때만 의미 있음
+  offeredAt         DateTime?         @map("offered_at") // 합류 제안을 보낸 시각
+  offerExpiresAt    DateTime?         @map("offer_expires_at") // 합류 제안 응답 기한(제안 시각 + 24시간)
   acceptedAt        DateTime?         @map("accepted_at")
   createdAt         DateTime          @default(now()) @map("created_at")
 
@@ -23,6 +29,8 @@ model Application {
 
   // 한 공고에 같은 사람의 제출 상태 지원서는 하나. 재지원하면 이전 지원서는 REPLACED가 된다
   @@unique([recruitmentId, applicantId], where: { status: "SUBMITTED" })
+  // 한 공고의 같은 포지션 안에서 예비 번호는 겹치지 않는다
+  @@unique([recruitmentId, projectPositionId, waitlistRank], where: { status: "WAITLISTED" })
   // 공고별 지원서를 제출 시각순으로 읽고, 공고의 마지막 수정 시각(editedAt)을 기준으로 수정 전/후를 나눈다
   @@index([recruitmentId, createdAt(sort: Desc)])
   // 내 지원 내역(최신순)
