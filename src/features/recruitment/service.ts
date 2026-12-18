@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { processExpiredOffers } from "../application/service.js";
 import { createNotification } from "../../lib/notification.js";
 import { byNameIgnoringCase } from "../../lib/sort.js";
 import type { CreateRecruitmentInput, ListRecruitmentsQuery, UpdateRecruitmentInput } from "./dto/request.js";
@@ -99,6 +100,8 @@ export const createRecruitment = async (
   });
   if (!project || project.deletedAt) throw httpError(404, "프로젝트를 찾을 수 없습니다");
   if (project.leaderId !== userId) throw httpError(403, "프로젝트 팀장만 공고를 등록할 수 있습니다");
+  // 응답 기한이 지난 합류 제안을 먼저 정리한다(그 결과 선발이 끝나 마감됐으면 새 공고를 올릴 수 있다)
+  await processExpiredOffers();
   const selecting = await prisma.recruitment.findFirst({
     where: { projectId, closedAt: null, deletedAt: null, selectionConfirmedAt: { not: null } },
     select: { id: true },
@@ -151,6 +154,8 @@ export const createRecruitment = async (
  * 조회 수만 바뀌므로 updatedAt은 그대로다
  */
 export const getRecruitment = async (id: string) => {
+  // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
+  await processExpiredOffers();
   try {
     const recruitment = await prisma.recruitment.update({
       where: { id, deletedAt: null },
@@ -199,6 +204,8 @@ const recruitmentSummarySelect = {
  * 마감된 공고도 포함하고, 삭제된 공고와 삭제된 프로젝트의 공고는 뺀다
  */
 export const listRecruitments = async ({ page, projectId }: ListRecruitmentsQuery) => {
+  // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
+  await processExpiredOffers();
   const where = {
     deletedAt: null,
     project: { deletedAt: null },
@@ -363,6 +370,8 @@ export const deleteRecruitment = async (userId: string, id: string) => {
  * 상태: OPEN(모집 중) / SELECTING(선발 중 = 선발 확정 뒤 마감 전) / CLOSED(마감) / CANCELED(취소됨 = 공고나 프로젝트가 삭제됨)
  */
 export const listMyRecruitments = async (userId: string) => {
+  // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
+  await processExpiredOffers();
   const rows = await prisma.recruitment.findMany({
     where: { project: { leaderId: userId } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],

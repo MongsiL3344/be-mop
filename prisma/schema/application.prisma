@@ -4,6 +4,8 @@ enum ApplicationStatus {
   WAITLISTED // 예비 합격. waitlistRank 순서로 제안 차례를 기다림
   REJECTED // 탈락. 선발되지 않았거나 예비 차례가 오지 않음
   ACCEPTED // 합류 제안을 수락해 팀원이 됨
+  DECLINED // 합류 제안을 거절함. 차례는 다음 예비 합격자에게 넘어감
+  EXPIRED // 합류 제안 응답 기한이 지남. 차례는 다음 예비 합격자에게 넘어감
   INACTIVE // 비활성. 공고가 마감(새 공고로 교체)되거나 삭제되어 더 이상 합격시킬 수 없음
   REPLACED // 대체됨. 공고 수정 뒤 같은 사람이 다시 지원해 새 지원서로 바뀜. 팀장에게는 보이지 않음
 }

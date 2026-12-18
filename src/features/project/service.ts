@@ -119,3 +119,41 @@ export const listMyProjects = async (userId: string) => {
     })),
   };
 };
+
+/**
+ * 프로젝트의 현재 팀원(탈퇴·제외 안 됨) 목록을 팀장 먼저, 그다음 합류 순으로 돌려준다.
+ * 없거나 삭제된 프로젝트면 404, 조회한 사용자가 현재 팀원(팀장 포함)이 아니면 403
+ */
+export const listProjectMembers = async (userId: string, projectId: string) => {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: {
+      deletedAt: true,
+      members: {
+        where: { leftAt: null },
+        orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
+        select: {
+          userId: true,
+          role: true,
+          joinedAt: true,
+          user: { select: { nickname: true, deletedAt: true } },
+          projectPosition: { select: { id: true, position: { select: { name: true } } } },
+        },
+      },
+    },
+  });
+  if (!project || project.deletedAt) throw httpError(404, "프로젝트를 찾을 수 없습니다");
+  if (!project.members.some((m) => m.userId === userId)) throw httpError(403, "프로젝트 팀원만 볼 수 있습니다");
+
+  const leaderFirst = [...project.members].sort((a, b) => Number(b.role === "LEADER") - Number(a.role === "LEADER"));
+  return {
+    items: leaderFirst.map(({ userId: id, role, joinedAt, user, projectPosition }) => ({
+      id,
+      nickname: user.nickname,
+      deleted: user.deletedAt !== null,
+      role,
+      position: projectPosition ? { projectPositionId: projectPosition.id, name: projectPosition.position.name } : null,
+      joinedAt,
+    })),
+  };
+};

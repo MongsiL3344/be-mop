@@ -145,6 +145,8 @@ export const createApplication = async (
  * 내 지원 내역을 최신순으로 조회한다. 모든 상태(대체됨·비활성 포함)와 삭제된 공고의 지원서도 본인에게는 보인다
  */
 export const listMyApplications = async (userId: string, { recruitmentId }: ListMyApplicationsQuery) => {
+  // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
+  await processExpiredOffers();
   const rows = await prisma.application.findMany({
     where: { applicantId: userId, ...(recruitmentId ? { recruitmentId } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -168,6 +170,8 @@ const selectionOrderOf = (status: string) => SELECTION_ORDER[status] ?? 3;
  * 검사 순서: 공고 존재(404, 삭제 포함) → 팀장 여부(403) → 마감(409)
  */
 export const listRecruitmentApplications = async (userId: string, recruitmentId: string) => {
+  // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
+  await processExpiredOffers();
   const recruitment = await prisma.recruitment.findFirst({
     where: { id: recruitmentId, deletedAt: null, project: { deletedAt: null } },
     select: {
@@ -244,6 +248,8 @@ export const listRecruitmentApplications = async (userId: string, recruitmentId:
  * 없는 지원서 404, 팀장·본인이 아니면 403, 팀장에게 대체됨·삭제된 공고는 404, 마감된 공고는 409
  */
 export const getApplication = async (userId: string, id: string) => {
+  // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
+  await processExpiredOffers();
   const application = await prisma.application.findUnique({
     where: { id },
     select: {
@@ -457,3 +463,221 @@ export const confirmSelection = async (userId: string, recruitmentId: string, { 
 
   return listRecruitmentApplications(userId, recruitmentId);
 };
+
+type Message = { userId: string; content: string };
+
+// 알림을 한꺼번에 보낸다. 실패해도 이미 끝난 처리는 성공으로 두고 기록만 남긴다(탈퇴한 사용자는 createNotification이 404로 거절)
+const sendNotifications = async (messages: Message[], label: string) => {
+  const results = await Promise.allSettled(messages.map(({ userId, content }) => createNotification(userId, content)));
+  for (const result of results) {
+    if (result.status === "rejected") console.error(label, result.reason);
+  }
+};
+
+// 같은 공고의 선발 진행(만료·수락·거절)이 동시에 돌지 않도록 트랜잭션 안에서 공고 행을 잠근다
+const lockRecruitment = (tx: Prisma.TransactionClient, recruitmentId: string) =>
+  tx.$queryRaw`SELECT 1 FROM "recruitments" WHERE "id" = ${recruitmentId} FOR UPDATE`;
+
+/**
+ * 선발 중인 공고를 한 단계 진행한다. 공고 행을 잠근 트랜잭션 안에서 호출하며, 보낼 알림 목록을 돌려준다.
+ * 1) 응답 기한이 지난 합류 제안 → EXPIRED
+ * 2) 포지션별로 수락 인원이 모집 인원에 이르면 남은 예비 → REJECTED,
+ *    아니면 빈자리(모집 인원 - 수락 - 응답 대기)만큼 앞 번호 예비 → OFFERED(새 응답 기한)
+ * 3) 응답 대기·예비가 하나도 남지 않으면 선발이 끝난 것으로 보고 공고를 마감
+ */
+const advanceSelection = async (tx: Prisma.TransactionClient, recruitmentId: string, now: Date) => {
+  const recruitment = await tx.recruitment.findUnique({
+    where: { id: recruitmentId },
+    select: {
+      title: true,
+      closedAt: true,
+      deletedAt: true,
+      selectionConfirmedAt: true,
+      project: { select: { leaderId: true } },
+      positions: {
+        select: { projectPositionId: true, count: true, projectPosition: { select: { position: { select: { name: true } } } } },
+      },
+    },
+  });
+  if (!recruitment || recruitment.closedAt || recruitment.deletedAt || !recruitment.selectionConfirmedAt) return [];
+  const { title } = recruitment;
+  const { leaderId } = recruitment.project;
+  const nameById = new Map(recruitment.positions.map((p) => [p.projectPositionId, p.projectPosition.position.name]));
+  const nameOf = (projectPositionId: string) => nameById.get(projectPositionId) ?? "";
+  const messages: Message[] = [];
+
+  // 1) 응답 기한 만료
+  const expired = await tx.application.findMany({
+    where: { recruitmentId, status: "OFFERED", offerExpiresAt: { lte: now } },
+    select: { id: true, applicantId: true, projectPositionId: true, applicant: { select: { nickname: true } } },
+  });
+  if (expired.length > 0) {
+    await tx.application.updateMany({
+      where: { id: { in: expired.map((a) => a.id) }, status: "OFFERED" },
+      data: { status: "EXPIRED" },
+    });
+    for (const a of expired) {
+      messages.push(
+        {
+          userId: a.applicantId,
+          content: `「${title}」 ${nameOf(a.projectPositionId)} 포지션 합류 제안의 응답 기한이 지나 다음 지원자에게 차례가 넘어갔어요.`,
+        },
+        {
+          userId: leaderId,
+          content: `${a.applicant.nickname}님이 「${title}」 ${nameOf(a.projectPositionId)} 포지션 합류 제안에 기한 안에 응답하지 않았어요.`,
+        },
+      );
+    }
+  }
+
+  // 2) 포지션별 예비 정리·승격
+  const active = await tx.application.findMany({
+    where: { recruitmentId, status: { in: ["OFFERED", "ACCEPTED", "WAITLISTED"] } },
+    orderBy: { waitlistRank: "asc" },
+    select: { id: true, status: true, applicantId: true, projectPositionId: true },
+  });
+  for (const { projectPositionId, count } of recruitment.positions) {
+    const rows = active.filter((a) => a.projectPositionId === projectPositionId);
+    const accepted = rows.filter((a) => a.status === "ACCEPTED").length;
+    const offered = rows.filter((a) => a.status === "OFFERED").length;
+    const waitlist = rows.filter((a) => a.status === "WAITLISTED");
+    const name = nameOf(projectPositionId);
+
+    if (accepted >= count) {
+      if (waitlist.length === 0) continue;
+      await tx.application.updateMany({
+        where: { id: { in: waitlist.map((a) => a.id) }, status: "WAITLISTED" },
+        data: { status: "REJECTED" },
+      });
+      for (const a of waitlist) {
+        messages.push({
+          userId: a.applicantId,
+          content: `「${title}」 ${name} 포지션 모집이 다 차서 이번에는 함께하지 못하게 됐어요. 지원해 주셔서 감사해요.`,
+        });
+      }
+      continue;
+    }
+
+    const promoted = waitlist.slice(0, Math.max(count - accepted - offered, 0));
+    if (promoted.length === 0) continue;
+    await tx.application.updateMany({
+      where: { id: { in: promoted.map((a) => a.id) }, status: "WAITLISTED" },
+      data: { status: "OFFERED", offeredAt: now, offerExpiresAt: new Date(now.getTime() + OFFER_RESPONSE_HOURS * 60 * 60 * 1000) },
+    });
+    for (const a of promoted) {
+      messages.push({
+        userId: a.applicantId,
+        content: `「${title}」 ${name} 포지션 예비 차례가 와서 합격했어요! ${OFFER_RESPONSE_HOURS}시간 안에 합류 제안에 응답해 주세요.`,
+      });
+    }
+  }
+
+  // 3) 남은 응답 대기·예비가 없으면 마감
+  const pending = await tx.application.count({ where: { recruitmentId, status: { in: ["OFFERED", "WAITLISTED"] } } });
+  if (pending === 0) {
+    await tx.recruitment.update({ where: { id: recruitmentId }, data: { closedAt: now } });
+    const joined = await tx.application.count({ where: { recruitmentId, status: "ACCEPTED" } });
+    const total = recruitment.positions.reduce((sum, p) => sum + p.count, 0);
+    messages.push({
+      userId: leaderId,
+      content: `「${title}」 선발이 끝나 공고가 마감됐어요. 모집 ${total}명 중 ${joined}명이 합류했어요.`,
+    });
+  }
+  return messages;
+};
+
+// 공고 하나의 선발을 진행하고(만료 정리·예비 승격·마감) 알림을 보낸다
+const settleRecruitment = async (recruitmentId: string, now: Date) => {
+  const messages = await prisma.$transaction(async (tx) => {
+    await lockRecruitment(tx, recruitmentId);
+    return advanceSelection(tx, recruitmentId, now);
+  });
+  await sendNotifications(messages, "선발 진행 알림 저장 실패");
+};
+
+/**
+ * 응답 기한이 지난 합류 제안이 있는 공고를 모두 진행한다.
+ * 서버의 1분 주기 타이머와, 선발 상태를 보여 주는 조회 직전에 호출한다(타이머가 늦어도 화면은 최신 상태).
+ * 한 공고에서 실패해도 다른 공고는 계속 처리한다
+ */
+export const processExpiredOffers = async (now: Date = new Date()) => {
+  const due = await prisma.application.findMany({
+    where: { status: "OFFERED", offerExpiresAt: { lte: now } },
+    distinct: ["recruitmentId"],
+    select: { recruitmentId: true },
+  });
+  for (const { recruitmentId } of due) {
+    try {
+      await settleRecruitment(recruitmentId, now);
+    } catch (err) {
+      console.error("합류 제안 만료 처리 실패", recruitmentId, err);
+    }
+  }
+};
+
+/**
+ * 합격자가 합류 제안에 응답한다. 수락하면 프로젝트 팀원(MEMBER)이 되고, 거절하면 차례가 다음 예비에게 넘어간다.
+ * 응답과 그에 따른 선발 진행(예비 승격·남은 예비 탈락·공고 마감)은 하나의 트랜잭션이며, 저장 뒤 팀장과 관련 지원자에게 알림을 보낸다.
+ * 검사 순서: 지원서 존재(404) → 본인 여부(403) → 응답 기한 지남(409) → 응답할 수 있는 제안인지(409)
+ */
+const respondToOffer = async (userId: string, id: string, accept: boolean) => {
+  const found = await prisma.application.findUnique({ where: { id }, select: { applicantId: true } });
+  if (!found) throw httpError(404, APPLICATION_NOT_FOUND);
+  if (found.applicantId !== userId) throw httpError(403, "본인의 합류 제안에만 응답할 수 있습니다");
+
+  // 기한이 지난 제안은 먼저 만료로 정리한다(만료 알림·예비 승격도 함께)
+  await processExpiredOffers();
+
+  const now = new Date();
+  let messages: Message[];
+  try {
+    messages = await prisma.$transaction(async (tx) => {
+      const { recruitmentId } = await tx.application.findUniqueOrThrow({ where: { id }, select: { recruitmentId: true } });
+      await lockRecruitment(tx, recruitmentId);
+      const application = await tx.application.findUniqueOrThrow({
+        where: { id },
+        select: {
+          status: true,
+          offerExpiresAt: true,
+          projectPositionId: true,
+          applicant: { select: { nickname: true } },
+          projectPosition: { select: { position: { select: { name: true } } } },
+          recruitment: { select: { title: true, project: { select: { id: true, leaderId: true } } } },
+        },
+      });
+      const { status, offerExpiresAt } = application;
+      if (status === "EXPIRED" || (status === "OFFERED" && offerExpiresAt !== null && offerExpiresAt <= now)) {
+        throw httpError(409, "응답 기한이 지난 합류 제안입니다");
+      }
+      if (status !== "OFFERED") throw httpError(409, "응답할 수 있는 합류 제안이 아닙니다");
+
+      const { title, project } = application.recruitment;
+      await tx.application.update({
+        where: { id },
+        data: accept ? { status: "ACCEPTED", acceptedAt: now } : { status: "DECLINED" },
+      });
+      if (accept) {
+        await tx.projectMember.create({
+          data: { projectId: project.id, userId, projectPositionId: application.projectPositionId, role: "MEMBER" },
+        });
+      }
+      const leaderMessage = {
+        userId: project.leaderId,
+        content: `${application.applicant.nickname}님이 「${title}」 ${application.projectPosition.position.name} 포지션 합류 제안을 ${accept ? "수락했어요. 새 팀원이 합류했어요!" : "거절했어요."}`,
+      };
+      return [leaderMessage, ...(await advanceSelection(tx, recruitmentId, now))];
+    });
+  } catch (err) {
+    // 이미 이 프로젝트의 현재 팀원(부분 유니크 위반)
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw httpError(409, "이미 프로젝트 팀원입니다");
+    }
+    throw err;
+  }
+  await sendNotifications(messages, "합류 응답 알림 저장 실패");
+
+  return toApplication(await prisma.application.findUniqueOrThrow({ where: { id }, select: applicationSelect }));
+};
+
+export const acceptOffer = (userId: string, id: string) => respondToOffer(userId, id, true);
+export const declineOffer = (userId: string, id: string) => respondToOffer(userId, id, false);
