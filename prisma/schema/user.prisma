@@ -19,6 +19,7 @@ model User {
   positions     UserPosition[]
   leadingProjects Project[]
   projectMembers  ProjectMember[]
+  applications    Application[]
 
   @@unique([email], where: { deletedAt: null })
   @@unique([nickname], where: { deletedAt: null })

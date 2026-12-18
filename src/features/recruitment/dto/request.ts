@@ -47,3 +47,25 @@ export type CreateRecruitmentInput = z.infer<typeof createRecruitmentSchema>;
 export const recruitmentIdParamSchema = z.object({
   id: z.uuid(),
 });
+
+// 공고 목록 조회. page는 1부터, 한 페이지 20개. projectId를 주면 그 프로젝트의 공고만
+export const listRecruitmentsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  projectId: z.uuid().optional(),
+});
+
+export type ListRecruitmentsQuery = z.infer<typeof listRecruitmentsQuerySchema>;
+
+// 공고 수정. 보낸 필드만 바꾸며 하나 이상 필요. positions를 보내면 모집 포지션 전체를 그 목록으로 바꾼다
+export const updateRecruitmentSchema = z
+  .object({
+    title: titleSchema.optional(),
+    description: descriptionSchema.optional(),
+    positions: positionsSchema.optional(),
+  })
+  .refine(
+    (input) => input.title !== undefined || input.description !== undefined || input.positions !== undefined,
+    "수정할 항목이 없습니다",
+  );
+
+export type UpdateRecruitmentInput = z.infer<typeof updateRecruitmentSchema>;

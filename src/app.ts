@@ -8,6 +8,7 @@ import { tagRouter } from "./features/tag/controller.js";
 import { notificationRouter } from "./features/notification/controller.js";
 import { projectRouter } from "./features/project/controller.js";
 import { recruitmentRouter } from "./features/recruitment/controller.js";
+import { applicationRouter } from "./features/application/controller.js";
 
 export const CLIENT_ORIGIN = process.env["CLIENT_ORIGIN"] ?? "http://localhost:3000";
 
@@ -38,5 +39,6 @@ app.use("/tags", tagRouter);
 app.use("/notifications", notificationRouter);
 app.use("/projects", projectRouter);
 app.use("/recruitments", recruitmentRouter);
+app.use("/applications", applicationRouter);
 
 app.use(errorHandler);

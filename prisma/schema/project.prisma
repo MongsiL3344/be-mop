@@ -46,6 +46,7 @@ model ProjectPosition {
   position Position        @relation(fields: [positionId], references: [id], onDelete: Cascade)
   members  ProjectMember[]
   recruitmentPositions RecruitmentPosition[]
+  applications Application[]
 
   // 한 프로젝트 안에서 마스터 포지션은 고유
   @@unique([projectId, positionId])
