@@ -6,7 +6,15 @@ import {
   recruitmentIdParamSchema,
   updateRecruitmentSchema,
 } from "./dto/request.js";
-import { createRecruitment, deleteRecruitment, getRecruitment, listRecruitments, updateRecruitment } from "./service.js";
+import { listRecruitmentApplications } from "../application/service.js";
+import {
+  createRecruitment,
+  deleteRecruitment,
+  getRecruitment,
+  listMyRecruitments,
+  listRecruitments,
+  updateRecruitment,
+} from "./service.js";
 
 export const recruitmentRouter = Router();
 
@@ -17,6 +25,17 @@ recruitmentRouter.post("/", requireLogin, async (req, res) => {
 // 비로그인 포함 누구나 조회. 최신순
 recruitmentRouter.get("/", async (req, res) => {
   res.json(await listRecruitments(listRecruitmentsQuerySchema.parse(req.query)));
+});
+
+// 팀장 본인이 올린 공고 기록. "/:id"보다 먼저 등록해야 mine이 id로 읽히지 않는다
+recruitmentRouter.get("/mine", requireLogin, async (req, res) => {
+  res.json(await listMyRecruitments(req.userId));
+});
+
+// 팀장용 지원서 표
+recruitmentRouter.get("/:id/applications", requireLogin, async (req, res) => {
+  const { id } = recruitmentIdParamSchema.parse(req.params);
+  res.json(await listRecruitmentApplications(req.userId, id));
 });
 
 // 비로그인 포함 누구나 조회

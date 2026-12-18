@@ -1,10 +1,13 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { byNameIgnoringCase } from "../../lib/sort.js";
 import type { CreateApplicationInput, ListMyApplicationsQuery } from "./dto/request.js";
 
 const RECRUITMENT_NOT_FOUND = "공고를 찾을 수 없습니다";
 const ALREADY_APPLIED = "이미 지원한 공고입니다";
+const APPLICATION_NOT_FOUND = "지원서를 찾을 수 없습니다";
+const CLOSED_RECRUITMENT = "마감된 공고의 지원서는 볼 수 없습니다";
 
 // 지원서 응답에 담는 필드. 제출 응답과 내 지원 내역의 항목이 같은 형태
 const applicationSelect = {
@@ -132,4 +135,147 @@ export const listMyApplications = async (userId: string, { recruitmentId }: List
     select: applicationSelect,
   });
   return { items: rows.map(toApplication) };
+};
+
+// 공고 수정 기준선(editedAt)으로 본 지원서의 위치. 수정한 적 없으면 null
+const editPhaseOf = (createdAt: Date, editedAt: Date | null) =>
+  editedAt === null ? null : createdAt >= editedAt ? "AFTER" : "BEFORE";
+
+/**
+ * 팀장이 모집 중인 공고의 지원서 표를 본다. 대체된(REPLACED) 지원서는 빼므로 한 사람은 한 번만 나온다.
+ * 재지원한 사람은 재지원 시각(새 지원서의 제출 시각) 기준으로 최신순 정렬된다.
+ * 검사 순서: 공고 존재(404, 삭제 포함) → 팀장 여부(403) → 마감(409)
+ */
+export const listRecruitmentApplications = async (userId: string, recruitmentId: string) => {
+  const recruitment = await prisma.recruitment.findFirst({
+    where: { id: recruitmentId, deletedAt: null, project: { deletedAt: null } },
+    select: {
+      id: true,
+      title: true,
+      closedAt: true,
+      editedAt: true,
+      project: { select: { leaderId: true } },
+      positions: { select: { projectPositionId: true, count: true } },
+    },
+  });
+  if (!recruitment) throw httpError(404, RECRUITMENT_NOT_FOUND);
+  if (recruitment.project.leaderId !== userId) throw httpError(403, "프로젝트 팀장만 지원서를 볼 수 있습니다");
+  if (recruitment.closedAt) throw httpError(409, CLOSED_RECRUITMENT);
+
+  // (공고, 제출 시각 desc) 인덱스로 읽는다. 대체된 지원서는 재지원 표시를 위해서만 쓴다
+  const rows = await prisma.application.findMany({
+    where: { recruitmentId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+      applicant: { select: { id: true, nickname: true, deletedAt: true } },
+      projectPosition: { select: { id: true, position: { select: { name: true } } } },
+    },
+  });
+  const reappliedIds = new Set(rows.filter((r) => r.status === "REPLACED").map((r) => r.applicant.id));
+  const recruitingIds = new Set(recruitment.positions.map((p) => p.projectPositionId));
+
+  return {
+    recruitment: { id: recruitment.id, title: recruitment.title, editedAt: recruitment.editedAt },
+    items: rows
+      .filter((r) => r.status !== "REPLACED")
+      .map(({ applicant, projectPosition, ...row }) => ({
+        ...row,
+        applicant: { id: applicant.id, nickname: applicant.nickname, deleted: applicant.deletedAt !== null },
+        position: { projectPositionId: projectPosition.id, name: projectPosition.position.name },
+        editPhase: editPhaseOf(row.createdAt, recruitment.editedAt),
+        reapplied: reappliedIds.has(applicant.id),
+        positionRemoved: !recruitingIds.has(projectPosition.id),
+      })),
+  };
+};
+
+/**
+ * 지원서 상세. 지원자 본인은 언제나 볼 수 있다(대체됨·삭제된 공고 포함).
+ * 팀장은 모집 중인 공고의, 대체되지 않은 지원서만 볼 수 있다.
+ * 없는 지원서 404, 팀장·본인이 아니면 403, 팀장에게 대체됨·삭제된 공고는 404, 마감된 공고는 409
+ */
+export const getApplication = async (userId: string, id: string) => {
+  const application = await prisma.application.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      introduction: true,
+      portfolioLinks: true,
+      status: true,
+      acceptedAt: true,
+      createdAt: true,
+      recruitmentId: true,
+      applicant: {
+        select: {
+          id: true,
+          nickname: true,
+          introduction: true,
+          links: true,
+          deletedAt: true,
+          positions: { select: { position: { select: { id: true, name: true } } } },
+          techStacks: { select: { techStack: { select: { id: true, name: true } } } },
+        },
+      },
+      projectPosition: { select: { id: true, position: { select: { name: true } } } },
+      recruitment: {
+        select: {
+          id: true,
+          title: true,
+          closedAt: true,
+          deletedAt: true,
+          editedAt: true,
+          project: { select: { id: true, name: true, leaderId: true, deletedAt: true } },
+          positions: { select: { projectPositionId: true } },
+        },
+      },
+    },
+  });
+  if (!application) throw httpError(404, APPLICATION_NOT_FOUND);
+
+  const { applicant, projectPosition, recruitment, recruitmentId, ...rest } = application;
+  const isApplicant = applicant.id === userId;
+  const isLeader = recruitment.project.leaderId === userId;
+  if (!isApplicant && !isLeader) throw httpError(403, "프로젝트 팀장과 지원자 본인만 볼 수 있습니다");
+
+  const deleted = recruitment.deletedAt !== null || recruitment.project.deletedAt !== null;
+  if (!isApplicant) {
+    if (application.status === "REPLACED" || deleted) throw httpError(404, APPLICATION_NOT_FOUND);
+    if (recruitment.closedAt) throw httpError(409, CLOSED_RECRUITMENT);
+  }
+
+  // 재지원 여부: 같은 공고에 같은 사람의 대체된 지원서가 있으면서, 이 지원서가 대체된 것이 아님
+  const replacedCount =
+    application.status === "REPLACED"
+      ? 0
+      : await prisma.application.count({ where: { recruitmentId, applicantId: applicant.id, status: "REPLACED" } });
+
+  return {
+    ...rest,
+    applicant: {
+      id: applicant.id,
+      nickname: applicant.nickname,
+      deleted: applicant.deletedAt !== null,
+      introduction: applicant.introduction,
+      links: applicant.links,
+      positions: applicant.positions.map((p) => p.position).sort(byNameIgnoringCase),
+      techStacks: applicant.techStacks.map((t) => t.techStack).sort(byNameIgnoringCase),
+    },
+    position: { projectPositionId: projectPosition.id, name: projectPosition.position.name },
+    recruitment: {
+      id: recruitment.id,
+      title: recruitment.title,
+      closedAt: recruitment.closedAt,
+      editedAt: recruitment.editedAt,
+      deleted,
+      project: { id: recruitment.project.id, name: recruitment.project.name },
+    },
+    editPhase: editPhaseOf(application.createdAt, recruitment.editedAt),
+    reapplied: replacedCount > 0,
+    positionRemoved:
+      application.status === "SUBMITTED" &&
+      !recruitment.positions.some((p) => p.projectPositionId === projectPosition.id),
+  };
 };

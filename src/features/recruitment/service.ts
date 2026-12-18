@@ -338,3 +338,30 @@ export const deleteRecruitment = async (userId: string, id: string) => {
     });
   });
 };
+
+/**
+ * 팀장 본인이 올린 공고 기록을 최신순으로 조회한다. 마감·삭제(취소)된 공고도 기록으로 남는다.
+ * 상태: OPEN(모집 중) / CLOSED(마감) / CANCELED(취소됨 = 공고나 프로젝트가 삭제됨)
+ */
+export const listMyRecruitments = async (userId: string) => {
+  const rows = await prisma.recruitment.findMany({
+    where: { project: { leaderId: userId } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      title: true,
+      createdAt: true,
+      closedAt: true,
+      deletedAt: true,
+      project: { select: { id: true, name: true, deletedAt: true } },
+    },
+  });
+  return {
+    items: rows.map(({ deletedAt, project, ...row }) => ({
+      ...row,
+      deletedAt,
+      project: { id: project.id, name: project.name },
+      status: deletedAt || project.deletedAt ? "CANCELED" : row.closedAt ? "CLOSED" : "OPEN",
+    })),
+  };
+};

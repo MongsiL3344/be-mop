@@ -32,3 +32,7 @@ export const listMyApplicationsQuerySchema = z.object({
 });
 
 export type ListMyApplicationsQuery = z.infer<typeof listMyApplicationsQuerySchema>;
+
+export const applicationIdParamSchema = z.object({
+  id: z.uuid(),
+});
