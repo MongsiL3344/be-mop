@@ -20,6 +20,7 @@ model User {
   leadingProjects Project[]
   projectMembers  ProjectMember[]
   applications    Application[]
+  chatMessages    ChatMessage[]
 
   @@unique([email], where: { deletedAt: null })
   @@unique([nickname], where: { deletedAt: null })

@@ -87,7 +87,7 @@ const assertPositionsFit = async (projectId: string, positions: { projectPositio
 
 /**
  * 팀장이 자기 프로젝트에 공고를 등록한다. 열린 공고가 있으면 그 공고의 제출 지원서를 비활성으로 바꾸고 마감한 뒤 새 공고를 저장하며,
- * 모두 하나의 트랜잭션이다.
+ * 팀 대화방이 없으면 만든다. 모두 하나의 트랜잭션이다.
  * 선발이 진행 중인(선발 확정 뒤 아직 마감 전) 공고가 있으면 합류 제안이 꼬이지 않도록 새 공고를 막는다.
  * 검사 순서: 프로젝트 존재(404) → 팀장 여부(403) → 프로필 미완성(403) → 선발 중인 공고(409) → 포지션 소속·모집 인원 상한(400) → 동시 등록 충돌(409)
  */
@@ -127,6 +127,8 @@ export const createRecruitment = async (
         where: { projectId, closedAt: null, deletedAt: null, selectionConfirmedAt: null },
         data: { closedAt: new Date() },
       });
+      // 팀 대화방은 프로젝트의 첫 공고를 올릴 때 생기고, 이후 공고에서는 그대로 쓴다
+      await tx.chatRoom.upsert({ where: { projectId }, create: { projectId }, update: {} });
       return tx.recruitment.create({
         data: {
           projectId,

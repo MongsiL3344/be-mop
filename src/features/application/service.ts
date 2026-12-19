@@ -2,6 +2,7 @@ import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
 import { assertProfileCompleted } from "../../lib/profile.js";
+import { broadcastChatMessage, createSystemMessage, type ChatMessage } from "../../lib/chat.js";
 import { createNotification } from "../../lib/notification.js";
 import { byNameIgnoringCase } from "../../lib/sort.js";
 import type { ConfirmSelectionInput, CreateApplicationInput, ListMyApplicationsQuery } from "./dto/request.js";
@@ -649,6 +650,8 @@ const respondToOffer = async (userId: string, id: string, accept: boolean) => {
 
   const now = new Date();
   let messages: Message[];
+  // 수락하면 팀 대화방에 남기는 합류 안내(대화방이 없으면 null)
+  let joinMessage: ChatMessage | null = null;
   try {
     messages = await prisma.$transaction(async (tx) => {
       const { recruitmentId } = await tx.application.findUniqueOrThrow({ where: { id }, select: { recruitmentId: true } });
@@ -679,6 +682,7 @@ const respondToOffer = async (userId: string, id: string, accept: boolean) => {
         await tx.projectMember.create({
           data: { projectId: project.id, userId, projectPositionId: application.projectPositionId, role: "MEMBER" },
         });
+        joinMessage = await createSystemMessage(tx, project.id, `${application.applicant.nickname}님이 팀에 합류했어요`);
       }
       const leaderMessage = {
         userId: project.leaderId,
@@ -694,6 +698,7 @@ const respondToOffer = async (userId: string, id: string, accept: boolean) => {
     throw err;
   }
   await sendNotifications(messages, "합류 응답 알림 저장 실패");
+  if (joinMessage) broadcastChatMessage(joinMessage);
 
   return toApplication(await prisma.application.findUniqueOrThrow({ where: { id }, select: applicationSelect }));
 };

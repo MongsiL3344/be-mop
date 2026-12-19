@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { broadcastChatMessage, createSystemMessage, removeFromChatRoom } from "../../lib/chat.js";
 import { createNotification } from "../../lib/notification.js";
 import { assertProfileCompleted } from "../../lib/profile.js";
 import type { CreateProjectInput, RemoveMemberInput } from "./dto/request.js";
@@ -164,7 +165,7 @@ export const listProjectMembers = async (userId: string, projectId: string) => {
 
 /**
  * 팀장이 현재 팀원을 추방한다. 팀원 기록에 나간 시각과 사유를 남기고(추방된 사람은 이 프로젝트에 다시 지원할 수 없다),
- * 추방된 사람에게 알림을 보낸다. 알림 저장이 실패해도 추방은 성공으로 둔다.
+ * 팀 대화방에 퇴장 안내를 남긴 뒤 추방된 사람을 대화방에서 바로 빼고 알림을 보낸다. 알림 저장이 실패해도 추방은 성공으로 둔다.
  * 검사 순서: 프로젝트 존재(404, 삭제 포함) → 팀장 여부(403) → 대상이 팀장(400) → 대상이 현재 팀원(404)
  */
 export const removeProjectMember = async (
@@ -181,12 +182,19 @@ export const removeProjectMember = async (
   if (project.leaderId !== userId) throw httpError(403, "프로젝트 팀장만 팀원을 추방할 수 있습니다");
   if (targetUserId === project.leaderId) throw httpError(400, "팀장은 추방할 수 없습니다");
 
-  // 현재 팀원 기록만 바꾼다. 동시에 두 번 추방하면 두 번째는 바꿀 기록이 없어 404
-  const { count } = await prisma.projectMember.updateMany({
-    where: { projectId, userId: targetUserId, role: "MEMBER", leftAt: null },
-    data: { leftAt: new Date(), removalReason: reason },
+  // 현재 팀원 기록만 바꾼다. 동시에 두 번 추방하면 두 번째는 바꿀 기록이 없어 404.
+  // 퇴장 안내(사유는 넣지 않음)도 같은 트랜잭션에서 남긴다
+  const leaveMessage = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.projectMember.updateMany({
+      where: { projectId, userId: targetUserId, role: "MEMBER", leftAt: null },
+      data: { leftAt: new Date(), removalReason: reason },
+    });
+    if (count === 0) throw httpError(404, "현재 팀원이 아닙니다");
+    const target = await tx.user.findUniqueOrThrow({ where: { id: targetUserId }, select: { nickname: true } });
+    return createSystemMessage(tx, projectId, `${target.nickname}님이 팀에서 나갔어요`);
   });
-  if (count === 0) throw httpError(404, "현재 팀원이 아닙니다");
+  await removeFromChatRoom(projectId, targetUserId);
+  if (leaveMessage) broadcastChatMessage(leaveMessage);
 
   try {
     await createNotification(targetUserId, `「${project.name}」 팀에서 추방되었어요.`);
