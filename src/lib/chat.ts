@@ -1,10 +1,14 @@
 import type { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "./db.js";
-import { io } from "./socket.js";
+import { io, userChannel } from "./socket.js";
 
-// socket.io 방 이름: 대화방마다 하나, 사용자마다 하나(그 사용자의 모든 연결)
-export const chatRoomChannel = (roomId: string) => `chat:${roomId}`;
-export const userChannel = (userId: string) => `user:${userId}`;
+// socket.io 방 이름: 대화방마다 하나(그 대화방 화면을 열어 둔 연결들)
+const CHAT_CHANNEL_PREFIX = "chat:";
+export const chatRoomChannel = (roomId: string) => `${CHAT_CHANNEL_PREFIX}${roomId}`;
+
+// 대화방 채널 이름에서 대화방 id를 꺼낸다. 대화방 채널이 아니면 null
+export const roomIdOfChannel = (channel: string) =>
+  channel.startsWith(CHAT_CHANNEL_PREFIX) ? channel.slice(CHAT_CHANNEL_PREFIX.length) : null;
 
 // 메시지 응답·실시간 전달에 쓰는 필드
 export const chatMessageSelect = {

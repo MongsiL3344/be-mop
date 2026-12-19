@@ -76,6 +76,7 @@ const toApplication = ({ projectPosition, recruitment, ...application }: Applica
  * 공고에 지원한다. 공고당 1인 1개이며, 내 지원서가 모두 공고의 마지막 수정(editedAt) 전에 제출됐으면 한 번 더 지원할 수 있다.
  * 다시 지원하면 이전 제출 지원서는 REPLACED가 되고, 둘은 하나의 트랜잭션이다.
  * 검사 순서: 공고 존재(404) → 마감·선발 확정(409) → 프로젝트 팀원 여부(403) → 이 프로젝트에서 추방됨(403) → 프로필 미완성(403) → 모집 포지션(400) → 이미 지원(409)
+ * 제출하면(재지원 포함) 팀장에게 "「프로젝트명」에 새로운 지원자가 있어요" 알림을 보낸다. 알림이 실패해도 지원은 성공이다
  */
 export const createApplication = async (
   userId: string,
@@ -89,6 +90,7 @@ export const createApplication = async (
       selectionConfirmedAt: true,
       editedAt: true,
       positions: { select: { projectPositionId: true } },
+      project: { select: { name: true, leaderId: true } },
     },
   });
   if (!recruitment) throw httpError(404, RECRUITMENT_NOT_FOUND);
@@ -138,6 +140,10 @@ export const createApplication = async (
         select: applicationSelect,
       });
     });
+    await sendNotifications(
+      [{ userId: recruitment.project.leaderId, content: `「${recruitment.project.name}」에 새로운 지원자가 있어요` }],
+      "새 지원자 알림 저장 실패",
+    );
     return toApplication(application);
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError) {

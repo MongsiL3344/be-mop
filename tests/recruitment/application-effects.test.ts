@@ -60,7 +60,8 @@ describe("공고 수정·등록·삭제가 지원서에 주는 영향", () => {
       // a: 1차 수정 알림 1개 + 재지원서(2차 수정 전에 냄) 기준 2차 수정 알림 1개
       expect((await notificationsOf(userA.id)).map((n) => n.content)).toHaveLength(2);
       expect(await notificationsOf(goneUser.id)).toEqual([]);
-      expect(await notificationsOf(leader.id)).toEqual([]);
+      // 팀장에게 공고 수정 알림은 없다(새 지원자 알림은 별개)
+      expect((await notificationsOf(leader.id)).filter((n) => n.content.includes("공고가 수정됐어요"))).toEqual([]);
     });
 
     it("지원서가 없으면 알림 없이 수정만 된다", async () => {

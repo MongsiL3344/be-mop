@@ -12,6 +12,7 @@ model ChatRoom {
 
   project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
+  reads    ChatRead[]
 
   @@map("chat_rooms")
 }
@@ -30,4 +31,17 @@ model ChatMessage {
 
   @@index([roomId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("chat_messages")
+}
+
+// 팀원별로 대화방을 마지막으로 읽은 시각. 이 시각 이후 남이 보낸 메시지가 안 읽은 채팅이다(없으면 합류 시각부터)
+model ChatRead {
+  roomId     String   @map("room_id")
+  userId     String   @map("user_id")
+  lastReadAt DateTime @map("last_read_at")
+
+  room ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, userId])
+  @@map("chat_reads")
 }

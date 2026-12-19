@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { ZodError } from "zod";
 import { requireLogin } from "../../lib/auth.js";
-import { chatRoomChannel, userChannel } from "../../lib/chat.js";
+import { chatRoomChannel, roomIdOfChannel } from "../../lib/chat.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
 import { readSessionUserId } from "../../lib/session.js";
-import { io } from "../../lib/socket.js";
+import { io, userChannel } from "../../lib/socket.js";
 import { chatRoomParamSchema, joinRoomSchema, listMessagesQuerySchema, sendMessageSchema } from "./dto/request.js";
-import { assertChatMember, getChatRoom, listMessages, listMyChatRooms, sendMessage } from "./service.js";
+import { assertChatMember, getChatRoom, listMessages, listMyChatRooms, markChatRead, sendMessage } from "./service.js";
 
 export const chatRouter = Router();
 
@@ -39,9 +39,6 @@ chatRouter.post("/:id/messages", requireLogin, async (req, res) => {
 // 프론트 주소(app.ts의 CLIENT_ORIGIN과 같은 값). 다른 출처에서 온 연결은 받지 않는다
 const TRUSTED_ORIGIN = process.env["CLIENT_ORIGIN"] ?? "http://localhost:3000";
 
-// 연결마다 확인한 로그인 사용자 id
-const socketUserIds = new WeakMap<object, string>();
-
 // 연결할 때 출처와 로그인(일반 요청과 같은 세션, 탈퇴 제외)을 확인한다. 통과하면 사용자별 채널에 넣는다
 io.use((socket, next) => {
   const { origin } = socket.handshake.headers;
@@ -50,7 +47,7 @@ io.use((socket, next) => {
     .then((userId) => (userId ? prisma.user.findFirst({ where: { id: userId, deletedAt: null }, select: { id: true } }) : null))
     .then(async (user) => {
       if (!user) return next(new Error("인증되지 않은 사용자입니다"));
-      socketUserIds.set(socket, user.id);
+      socket.data.userId = user.id;
       await socket.join(userChannel(user.id));
       next();
     })
@@ -58,7 +55,7 @@ io.use((socket, next) => {
 });
 
 io.on("connection", (socket) => {
-  const userId = socketUserIds.get(socket);
+  const userId = socket.data.userId;
 
   // 대화방 들어가기: 현재 팀원일 때만 그 대화방 메시지를 실시간으로 받는다. 결과는 응답 콜백으로 알려 준다.
   // 실시간 통로에는 errorHandler가 없으므로 검증·확인 오류는 응답 콜백으로 돌려준다
@@ -72,6 +69,7 @@ io.on("connection", (socket) => {
         if (!userId) throw httpError(401, "인증되지 않은 사용자입니다");
         await assertChatMember(userId, id);
         await socket.join(chatRoomChannel(id));
+        await markChatRead(userId, id);
         reply({ ok: true });
       })
       .catch((err: unknown) => {
@@ -79,10 +77,24 @@ io.on("connection", (socket) => {
       });
   });
 
-  // 대화방 나가기(화면을 닫을 때). 잘못된 id는 무시한다
+  // 대화방 나가기(화면을 닫을 때). 들어가 있던 대화방이면 여기까지 읽은 것으로 기록한다. 잘못된 id는 무시한다
   socket.on("chat:leave", (roomId: unknown) => {
     Promise.resolve()
-      .then(() => socket.leave(chatRoomChannel(joinRoomSchema.parse(roomId))))
+      .then(async () => {
+        const channel = chatRoomChannel(joinRoomSchema.parse(roomId));
+        if (!socket.rooms.has(channel)) return;
+        await socket.leave(channel);
+        if (userId) await markChatRead(userId, joinRoomSchema.parse(roomId));
+      })
       .catch(() => undefined);
+  });
+
+  // 연결이 끊길 때(탭 닫기·새로고침·네트워크 끊김) 열어 두었던 대화방을 여기까지 읽은 것으로 기록한다
+  socket.on("disconnecting", () => {
+    if (!userId) return;
+    for (const channel of socket.rooms) {
+      const roomId = roomIdOfChannel(channel);
+      if (roomId) markChatRead(userId, roomId).catch((err: unknown) => console.error("채팅 읽음 기록 실패", err));
+    }
   });
 });

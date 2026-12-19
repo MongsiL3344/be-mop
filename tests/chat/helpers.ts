@@ -8,7 +8,7 @@ const PASSWORD = "password1";
 
 export const truncateAll = () =>
   prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "chat_messages", "chat_rooms", "notifications", "applications", "recruitment_positions", "recruitments", "project_members", "project_positions", "project_tech_stacks", "projects", "user_tech_stacks", "user_positions", "tech_stacks", "positions", "users" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "chat_reads", "chat_messages", "chat_rooms", "notifications", "applications", "recruitment_positions", "recruitments", "project_members", "project_positions", "project_tech_stacks", "projects", "user_tech_stacks", "user_positions", "tech_stacks", "positions", "users" RESTART IDENTITY CASCADE',
   );
 
 // 프로필을 모두 채운 사용자를 만들고 로그인한 agent(세션 쿠키 유지)를 돌려준다
