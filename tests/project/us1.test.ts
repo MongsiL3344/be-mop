@@ -26,6 +26,11 @@ const seedUser = async (nickname: string) =>
       email: `${nickname}@example.com`,
       nickname,
       passwordHash: await bcrypt.hash(PASSWORD, 4),
+      // 프로필을 모두 채운 사용자(프로젝트 만들기는 프로필 완성이 필요하다). 태그 이름은 사용자마다 달라 시나리오의 태그와 겹치지 않는다
+      introduction: "안녕하세요",
+      links: [`https://example.com/${nickname}`],
+      positions: { create: { position: { create: { name: `프로필 포지션 ${nickname}` } } } },
+      techStacks: { create: { techStack: { create: { name: `프로필 기술 ${nickname}` } } } },
     },
   });
 

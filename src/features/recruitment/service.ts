@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { assertProfileCompleted } from "../../lib/profile.js";
 import { processExpiredOffers } from "../application/service.js";
 import { createNotification } from "../../lib/notification.js";
 import { byNameIgnoringCase } from "../../lib/sort.js";
@@ -88,7 +89,7 @@ const assertPositionsFit = async (projectId: string, positions: { projectPositio
  * 팀장이 자기 프로젝트에 공고를 등록한다. 열린 공고가 있으면 그 공고의 제출 지원서를 비활성으로 바꾸고 마감한 뒤 새 공고를 저장하며,
  * 모두 하나의 트랜잭션이다.
  * 선발이 진행 중인(선발 확정 뒤 아직 마감 전) 공고가 있으면 합류 제안이 꼬이지 않도록 새 공고를 막는다.
- * 검사 순서: 프로젝트 존재(404) → 팀장 여부(403) → 선발 중인 공고(409) → 포지션 소속·모집 인원 상한(400) → 동시 등록 충돌(409)
+ * 검사 순서: 프로젝트 존재(404) → 팀장 여부(403) → 프로필 미완성(403) → 선발 중인 공고(409) → 포지션 소속·모집 인원 상한(400) → 동시 등록 충돌(409)
  */
 export const createRecruitment = async (
   userId: string,
@@ -100,6 +101,7 @@ export const createRecruitment = async (
   });
   if (!project || project.deletedAt) throw httpError(404, "프로젝트를 찾을 수 없습니다");
   if (project.leaderId !== userId) throw httpError(403, "프로젝트 팀장만 공고를 등록할 수 있습니다");
+  await assertProfileCompleted(userId);
   // 응답 기한이 지난 합류 제안을 먼저 정리한다(그 결과 선발이 끝나 마감됐으면 새 공고를 올릴 수 있다)
   await processExpiredOffers();
   const selecting = await prisma.recruitment.findFirst({

@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { assertProfileCompleted } from "../../lib/profile.js";
 import type { CreateProjectInput } from "./dto/request.js";
 
 const TAG_NOT_FOUND = "존재하지 않는 기술 스택이나 포지션이 있습니다";
@@ -46,6 +47,8 @@ export const createProject = async (
   leaderId: string,
   { name, description, duration, meetingType, purpose, techStackIds, positions }: CreateProjectInput,
 ) => {
+  // 프로필을 모두 채운 사용자만 프로젝트를 만들 수 있다(403)
+  await assertProfileCompleted(leaderId);
   const techStackCount = await prisma.techStack.count({ where: { id: { in: techStackIds } } });
   if (techStackCount !== techStackIds.length) throw httpError(400, TAG_NOT_FOUND);
 

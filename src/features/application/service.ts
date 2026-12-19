@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { assertProfileCompleted } from "../../lib/profile.js";
 import { createNotification } from "../../lib/notification.js";
 import { byNameIgnoringCase } from "../../lib/sort.js";
 import type { ConfirmSelectionInput, CreateApplicationInput, ListMyApplicationsQuery } from "./dto/request.js";
@@ -73,7 +74,7 @@ const toApplication = ({ projectPosition, recruitment, ...application }: Applica
 /**
  * 공고에 지원한다. 공고당 1인 1개이며, 내 지원서가 모두 공고의 마지막 수정(editedAt) 전에 제출됐으면 한 번 더 지원할 수 있다.
  * 다시 지원하면 이전 제출 지원서는 REPLACED가 되고, 둘은 하나의 트랜잭션이다.
- * 검사 순서: 공고 존재(404) → 마감·선발 확정(409) → 프로젝트 팀원 여부(403) → 모집 포지션(400) → 이미 지원(409)
+ * 검사 순서: 공고 존재(404) → 마감·선발 확정(409) → 프로젝트 팀원 여부(403) → 프로필 미완성(403) → 모집 포지션(400) → 이미 지원(409)
  */
 export const createApplication = async (
   userId: string,
@@ -99,6 +100,7 @@ export const createApplication = async (
     select: { id: true },
   });
   if (member) throw httpError(403, "프로젝트 팀원은 지원할 수 없습니다");
+  await assertProfileCompleted(userId);
 
   if (!recruitment.positions.some((p) => p.projectPositionId === projectPositionId)) {
     throw httpError(400, "공고에서 모집하지 않는 포지션입니다");

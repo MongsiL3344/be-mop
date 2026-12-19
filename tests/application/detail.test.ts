@@ -27,9 +27,11 @@ describe("GET /applications/:id 지원서 상세", () => {
         data: {
           introduction: "프로필 소개",
           links: ["https://github.com/a"],
-          techStacks: { create: [{ techStackId: react.id }, { techStackId: node.id }] },
+          // 기본 프로필의 기술 스택을 테스트 값으로 바꾼다(관심 포지션은 기본값 유지)
+          techStacks: { deleteMany: {}, create: [{ techStackId: react.id }, { techStackId: node.id }] },
         },
       });
+      const profilePosition = await prisma.position.findFirstOrThrow({ where: { name: "프로필 포지션 a" } });
       const applied = await agent
         .post(APPLICATIONS)
         .send(applyBody(recruitmentId, backendPP.id, { portfolioLinks: ["https://a.dev"] }));
@@ -53,7 +55,7 @@ describe("GET /applications/:id 지원서 상세", () => {
           deleted: false,
           introduction: "프로필 소개",
           links: ["https://github.com/a"],
-          positions: [],
+          positions: [{ id: profilePosition.id, name: "프로필 포지션 a" }],
           techStacks: [
             { id: node.id, name: "Node.js" },
             { id: react.id, name: "react" },
