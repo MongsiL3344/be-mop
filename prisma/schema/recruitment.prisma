@@ -1,0 +1,36 @@
+// 모집 공고. 프로젝트가 삭제되면 함께 삭제
+model Recruitment {
+  id          String    @id @default(uuid())
+  projectId   String    @map("project_id")
+  title       String
+  description String
+  viewCount   Int       @default(0) @map("view_count")
+  bumpedAt    DateTime  @default(now()) @map("bumped_at") // 끌올 시각, 기본값은 등록 시각
+  closedAt    DateTime? @map("closed_at") // null = 열린 공고
+  deletedAt   DateTime? @map("deleted_at") // null = 삭제 안 됨
+  selectionConfirmedAt DateTime? @map("selection_confirmed_at") // 선발 확정 시각. 있으면 새 지원·재지원·수정·삭제를 막고 합류 제안이 진행 중
+  editedAt    DateTime? @map("edited_at") // 마지막 수정 시각, null = 수정한 적 없음. 지원서를 수정 전/후로 나누는 기준
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @map("updated_at") // 조회 수 증가로 바뀌지 않도록 @updatedAt을 쓰지 않음, 수정 API에서만 직접 갱신
+
+  project   Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  positions RecruitmentPosition[]
+  applications Application[]
+
+  // 열린 공고(마감·삭제 안 됨)는 프로젝트당 하나
+  @@unique([projectId], where: { closedAt: null, deletedAt: null })
+  @@map("recruitments")
+}
+
+// 공고의 포지션별 모집 인원. 공고나 프로젝트 포지션이 삭제되면 함께 삭제
+model RecruitmentPosition {
+  recruitmentId     String @map("recruitment_id")
+  projectPositionId String @map("project_position_id")
+  count             Int
+
+  recruitment     Recruitment     @relation(fields: [recruitmentId], references: [id], onDelete: Cascade)
+  projectPosition ProjectPosition @relation(fields: [projectPositionId], references: [id], onDelete: Cascade)
+
+  @@id([recruitmentId, projectPositionId])
+  @@map("recruitment_positions")
+}

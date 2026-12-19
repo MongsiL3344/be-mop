@@ -1,0 +1,89 @@
+enum ProjectPurpose {
+  CONTEST
+  PORTFOLIO
+  STARTUP
+}
+
+enum MeetingType {
+  OFFLINE
+  ONLINE
+}
+
+enum ProjectMemberRole {
+  LEADER
+  MEMBER
+}
+
+model Project {
+  id          String          @id @default(uuid())
+  leaderId    String          @map("leader_id")
+  name        String
+  description String?
+  duration    Int // 예상 기간(개월)
+  meetingType MeetingType     @map("meeting_type")
+  purpose     ProjectPurpose
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+  deletedAt   DateTime?       @map("deleted_at") // null = 삭제 안 됨
+
+  leader     User               @relation(fields: [leaderId], references: [id])
+  positions  ProjectPosition[]
+  techStacks ProjectTechStack[]
+  members    ProjectMember[]
+  recruitments Recruitment[]
+  chatRoom   ChatRoom?
+
+  @@map("projects")
+}
+
+// 프로젝트 포지션. 이름은 마스터 포지션(position_id)에서 가져옴, 마스터 포지션이 삭제되면 함께 삭제(FR-010)
+model ProjectPosition {
+  id         String @id @default(uuid())
+  projectId  String @map("project_id")
+  positionId String @map("position_id")
+  capacity   Int
+
+  project  Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  position Position        @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  members  ProjectMember[]
+  recruitmentPositions RecruitmentPosition[]
+  applications Application[]
+
+  // 한 프로젝트 안에서 마스터 포지션은 고유
+  @@unique([projectId, positionId])
+  @@map("project_positions")
+}
+
+// 프로젝트-기술 스택 연결. 프로젝트나 기술 스택이 삭제되면 연결도 함께 삭제(FR-009)
+model ProjectTechStack {
+  projectId   String @map("project_id")
+  techStackId String @map("tech_stack_id")
+
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  techStack TechStack @relation(fields: [techStackId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, techStackId])
+  @@map("project_tech_stacks")
+}
+
+// 팀원 기록. 프로젝트 포지션이 삭제되면 포지션만 없음으로 바뀜(FR-010)
+model ProjectMember {
+  id                String            @id @default(uuid())
+  projectId         String            @map("project_id")
+  userId            String            @map("user_id")
+  projectPositionId String?           @map("project_position_id")
+  role              ProjectMemberRole
+  joinedAt          DateTime          @default(now()) @map("joined_at")
+  leftAt            DateTime?         @map("left_at") // null = 현재 팀원
+  removalReason     String?           @map("removal_reason") @db.Text // 팀장이 추방할 때 적은 사유. 값이 있으면 추방된 기록(같은 프로젝트에 다시 지원할 수 없음)
+
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id])
+  projectPosition ProjectPosition? @relation(fields: [projectPositionId], references: [id], onDelete: SetNull)
+
+  // 한 프로젝트에서 같은 사용자의 현재 팀원 기록은 하나(FR-012)
+  @@unique([projectId, userId], where: { leftAt: null })
+  // 팀장 역할의 기록은 프로젝트당 하나(FR-012)
+  @@unique([projectId], map: "project_members_project_id_leader_key", where: { role: "LEADER" })
+  @@map("project_members")
+}

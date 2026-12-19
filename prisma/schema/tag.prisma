@@ -5,6 +5,9 @@ model TechStack {
   name String
 
   users UserTechStack[]
+  projects ProjectTechStack[]
+
+  @@map("tech_stacks")
 }
 
 model Position {
@@ -12,4 +15,7 @@ model Position {
   name String
 
   users UserPosition[]
+  projectPositions ProjectPosition[]
+
+  @@map("positions")
 }

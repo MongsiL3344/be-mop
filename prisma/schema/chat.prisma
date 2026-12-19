@@ -1,0 +1,47 @@
+// 메시지 종류: 사람이 보낸 글(TEXT), 합류·퇴장처럼 서버가 남기는 안내(SYSTEM)
+enum ChatMessageType {
+  TEXT
+  SYSTEM
+}
+
+// 팀 대화방. 프로젝트당 하나이며 첫 공고를 올릴 때 생긴다. 참여자는 따로 저장하지 않고 현재 팀원(project_members.left_at이 null)으로 계산한다
+model ChatRoom {
+  id        String   @id @default(uuid())
+  projectId String   @unique @map("project_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+  reads    ChatRead[]
+
+  @@map("chat_rooms")
+}
+
+// 대화 메시지. 팀원은 자기가 합류한 시각 이후의 메시지만 본다
+model ChatMessage {
+  id        String          @id @default(uuid())
+  roomId    String          @map("room_id")
+  senderId  String?         @map("sender_id") // 시스템 메시지는 null
+  type      ChatMessageType @default(TEXT)
+  content   String          @db.Text
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  room   ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User?    @relation(fields: [senderId], references: [id])
+
+  @@index([roomId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("chat_messages")
+}
+
+// 팀원별로 대화방을 마지막으로 읽은 시각. 이 시각 이후 남이 보낸 메시지가 안 읽은 채팅이다(없으면 합류 시각부터)
+model ChatRead {
+  roomId     String   @map("room_id")
+  userId     String   @map("user_id")
+  lastReadAt DateTime @map("last_read_at")
+
+  room ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, userId])
+  @@map("chat_reads")
+}

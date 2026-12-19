@@ -47,7 +47,12 @@ export const updateProfileSchema = z.object({
     .nullable()
     .transform((s) => (s === "" ? null : s))
     .exactOptional(),
-  links: z.array(z.httpUrl()).max(5).exactOptional(),
+  // http(s) 도메인 주소만, 앞뒤 공백 제거 후 500자 이하, 0~5개, 같은 주소 중복 금지
+  links: z
+    .array(z.string().trim().max(500).pipe(z.url({ protocol: /^https?$/, hostname: z.regexes.domain })))
+    .max(5)
+    .refine((links) => new Set(links).size === links.length, "같은 링크를 두 번 넣을 수 없습니다")
+    .exactOptional(),
   techStackIds: tagIdsSchema(20).optional(),
   positionIds: tagIdsSchema(10).optional(),
 });
