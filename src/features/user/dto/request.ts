@@ -47,7 +47,7 @@ export const updateProfileSchema = z.object({
     .nullable()
     .transform((s) => (s === "" ? null : s))
     .exactOptional(),
-  // 지원서 포트폴리오 링크와 같은 규칙: http(s) 주소만, 앞뒤 공백 제거 후 500자 이하, 0~5개, 같은 주소 중복 금지
+  // http(s) 도메인 주소만, 앞뒤 공백 제거 후 500자 이하, 0~5개, 같은 주소 중복 금지
   links: z
     .array(z.string().trim().max(500).pipe(z.url({ protocol: /^https?$/, hostname: z.regexes.domain })))
     .max(5)

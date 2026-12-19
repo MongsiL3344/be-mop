@@ -24,7 +24,6 @@ describe("POST /applications 지원서 제출", () => {
       const res = await agent.post(APPLICATIONS).send(
         applyBody(recruitmentId, backendPP.id, {
           introduction: "  첫째 줄\n둘째 줄 ",
-          portfolioLinks: [" https://github.com/me ", "http://blog.example.com/post"],
         }),
       );
 
@@ -32,7 +31,6 @@ describe("POST /applications 지원서 제출", () => {
       expect(res.body).toEqual({
         id: expect.stringMatching(UUID),
         introduction: "첫째 줄\n둘째 줄",
-        portfolioLinks: ["https://github.com/me", "http://blog.example.com/post"],
         status: "SUBMITTED",
         waitlistRank: null,
         offeredAt: null,
@@ -55,14 +53,16 @@ describe("POST /applications 지원서 제출", () => {
       });
     });
 
-    it("포트폴리오 링크를 생략하면 빈 목록이다", async () => {
+    it("지원서에는 포트폴리오 링크가 없다: 보내도 무시하고 응답에도 담지 않는다(링크는 지원자 프로필에 있다)", async () => {
       const { backendPP, recruitmentId } = await setupRecruitment();
       const { agent } = await loginAs("applicant");
 
-      const res = await agent.post(APPLICATIONS).send(applyBody(recruitmentId, backendPP.id));
+      const res = await agent
+        .post(APPLICATIONS)
+        .send(applyBody(recruitmentId, backendPP.id, { portfolioLinks: ["https://github.com/me"] }));
 
       expect(res.status).toBe(201);
-      expect(res.body.portfolioLinks).toEqual([]);
+      expect(res.body).not.toHaveProperty("portfolioLinks");
     });
 
     it("공고가 수정되기 전에 지원했으면 한 번 더 지원할 수 있고, 이전 지원서는 대체됨이 된다", async () => {
@@ -108,11 +108,6 @@ describe("POST /applications 지원서 제출", () => {
     it.each([
       ["자기소개가 공백뿐", { introduction: "   " }],
       ["자기소개가 2000자 초과", { introduction: "가".repeat(2001) }],
-      ["링크가 6개", { portfolioLinks: Array.from({ length: 6 }, (_, i) => `https://example.com/${i}`) }],
-      ["링크가 http(s)가 아님", { portfolioLinks: ["ftp://example.com/file"] }],
-      ["링크가 javascript:", { portfolioLinks: ["javascript:alert(1)"] }],
-      ["링크가 주소 형식이 아님", { portfolioLinks: ["github.com/me"] }],
-      ["같은 링크 중복", { portfolioLinks: ["https://example.com", "https://example.com"] }],
     ])("%s이면 400", async (_name, extra) => {
       const { backendPP, recruitmentId } = await setupRecruitment();
       const { agent } = await loginAs("applicant");

@@ -74,6 +74,7 @@ model ProjectMember {
   role              ProjectMemberRole
   joinedAt          DateTime          @default(now()) @map("joined_at")
   leftAt            DateTime?         @map("left_at") // null = 현재 팀원
+  removalReason     String?           @map("removal_reason") @db.Text // 팀장이 추방할 때 적은 사유. 값이 있으면 추방된 기록(같은 프로젝트에 다시 지원할 수 없음)
 
   project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user            User             @relation(fields: [userId], references: [id])

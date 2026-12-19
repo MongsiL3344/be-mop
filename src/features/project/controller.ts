@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { requireLogin } from "../../lib/auth.js";
-import { createProjectSchema, projectIdParamSchema } from "./dto/request.js";
-import { createProject, getProject, listMyProjects, listProjectMembers } from "./service.js";
+import { createProjectSchema, projectIdParamSchema, projectMemberParamSchema, removeMemberSchema } from "./dto/request.js";
+import { createProject, getProject, listMyProjects, listProjectMembers, removeProjectMember } from "./service.js";
 
 export const projectRouter = Router();
 
@@ -22,4 +22,11 @@ projectRouter.get("/:id", requireLogin, async (req, res) => {
 projectRouter.get("/:id/members", requireLogin, async (req, res) => {
   const { id } = projectIdParamSchema.parse(req.params);
   res.json(await listProjectMembers(req.userId, id));
+});
+
+// 팀원 추방: 팀장만, 사유 필수. 성공하면 204
+projectRouter.post("/:id/members/:userId/remove", requireLogin, async (req, res) => {
+  const { id, userId } = projectMemberParamSchema.parse(req.params);
+  await removeProjectMember(req.userId, id, userId, removeMemberSchema.parse(req.body));
+  res.status(204).end();
 });

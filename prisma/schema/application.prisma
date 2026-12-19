@@ -17,7 +17,6 @@ model Application {
   projectPositionId String            @map("project_position_id")
   applicantId       String            @map("applicant_id")
   introduction      String // 지원자의 자기소개
-  portfolioLinks    String[]          @default([]) @map("portfolio_links") // http(s) 링크 0~5개
   status            ApplicationStatus @default(SUBMITTED)
   waitlistRank      Int?              @map("waitlist_rank") // 예비 번호(포지션별 1부터). WAITLISTED일 때만 의미 있음
   offeredAt         DateTime?         @map("offered_at") // 합류 제안을 보낸 시각

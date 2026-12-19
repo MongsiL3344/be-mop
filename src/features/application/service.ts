@@ -8,6 +8,7 @@ import type { ConfirmSelectionInput, CreateApplicationInput, ListMyApplicationsQ
 
 const RECRUITMENT_NOT_FOUND = "공고를 찾을 수 없습니다";
 const ALREADY_APPLIED = "이미 지원한 공고입니다";
+const REMOVED_FROM_PROJECT = "이 프로젝트에서 추방되어 지원할 수 없습니다";
 const APPLICATION_NOT_FOUND = "지원서를 찾을 수 없습니다";
 const CLOSED_RECRUITMENT = "마감된 공고의 지원서는 볼 수 없습니다";
 
@@ -18,7 +19,6 @@ const OFFER_RESPONSE_HOURS = 24;
 const applicationSelect = {
   id: true,
   introduction: true,
-  portfolioLinks: true,
   status: true,
   waitlistRank: true,
   offeredAt: true,
@@ -74,11 +74,11 @@ const toApplication = ({ projectPosition, recruitment, ...application }: Applica
 /**
  * 공고에 지원한다. 공고당 1인 1개이며, 내 지원서가 모두 공고의 마지막 수정(editedAt) 전에 제출됐으면 한 번 더 지원할 수 있다.
  * 다시 지원하면 이전 제출 지원서는 REPLACED가 되고, 둘은 하나의 트랜잭션이다.
- * 검사 순서: 공고 존재(404) → 마감·선발 확정(409) → 프로젝트 팀원 여부(403) → 프로필 미완성(403) → 모집 포지션(400) → 이미 지원(409)
+ * 검사 순서: 공고 존재(404) → 마감·선발 확정(409) → 프로젝트 팀원 여부(403) → 이 프로젝트에서 추방됨(403) → 프로필 미완성(403) → 모집 포지션(400) → 이미 지원(409)
  */
 export const createApplication = async (
   userId: string,
-  { recruitmentId, projectPositionId, introduction, portfolioLinks }: CreateApplicationInput,
+  { recruitmentId, projectPositionId, introduction }: CreateApplicationInput,
 ) => {
   const recruitment = await prisma.recruitment.findFirst({
     where: { id: recruitmentId, deletedAt: null, project: { deletedAt: null } },
@@ -100,6 +100,12 @@ export const createApplication = async (
     select: { id: true },
   });
   if (member) throw httpError(403, "프로젝트 팀원은 지원할 수 없습니다");
+  // 이 프로젝트에서 추방된 사람은 다시 지원할 수 없다
+  const removed = await prisma.projectMember.findFirst({
+    where: { projectId: recruitment.projectId, userId, removalReason: { not: null } },
+    select: { id: true },
+  });
+  if (removed) throw httpError(403, REMOVED_FROM_PROJECT);
   await assertProfileCompleted(userId);
 
   if (!recruitment.positions.some((p) => p.projectPositionId === projectPositionId)) {
@@ -127,7 +133,7 @@ export const createApplication = async (
       }
       return tx.application.create({
         // 제출 시각은 공고 수정 시각(editedAt)과 같은 서버 시계로 기록해 수정 전/후 비교가 어긋나지 않게 한다
-        data: { recruitmentId, projectPositionId, applicantId: userId, introduction, portfolioLinks, createdAt: new Date() },
+        data: { recruitmentId, projectPositionId, applicantId: userId, introduction, createdAt: new Date() },
         select: applicationSelect,
       });
     });
@@ -144,7 +150,8 @@ export const createApplication = async (
 };
 
 /**
- * 내 지원 내역을 최신순으로 조회한다. 모든 상태(대체됨·비활성 포함)와 삭제된 공고의 지원서도 본인에게는 보인다
+ * 내 지원 내역을 최신순으로 조회한다. 모든 상태(대체됨·비활성 포함)와 삭제된 공고의 지원서도 본인에게는 보인다.
+ * 합류한 뒤 그 프로젝트에서 추방됐으면 removal에 추방 시각과 사유를 담는다(그 밖에는 null)
  */
 export const listMyApplications = async (userId: string, { recruitmentId }: ListMyApplicationsQuery) => {
   // 응답 기한이 지난 합류 제안을 먼저 정리해 최신 선발 상태를 보여 준다
@@ -154,7 +161,18 @@ export const listMyApplications = async (userId: string, { recruitmentId }: List
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: applicationSelect,
   });
-  return { items: rows.map(toApplication) };
+  // 내가 추방된 프로젝트. 추방되면 다시 지원할 수 없으므로 프로젝트당 많아야 하나다
+  const removals = await prisma.projectMember.findMany({
+    where: { userId, removalReason: { not: null } },
+    select: { projectId: true, leftAt: true, removalReason: true },
+  });
+  const removalByProject = new Map(removals.map((r) => [r.projectId, { reason: r.removalReason, removedAt: r.leftAt }]));
+  return {
+    items: rows.map((row) => ({
+      ...toApplication(row),
+      removal: row.status === "ACCEPTED" ? (removalByProject.get(row.recruitment.project.id) ?? null) : null,
+    })),
+  };
 };
 
 // 공고 수정 기준선(editedAt)으로 본 지원서의 위치. 수정한 적 없으면 null
@@ -257,7 +275,6 @@ export const getApplication = async (userId: string, id: string) => {
     select: {
       id: true,
       introduction: true,
-      portfolioLinks: true,
       status: true,
       waitlistRank: true,
       offeredAt: true,

@@ -1,8 +1,9 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/db.js";
 import { httpError } from "../../lib/errors.js";
+import { createNotification } from "../../lib/notification.js";
 import { assertProfileCompleted } from "../../lib/profile.js";
-import type { CreateProjectInput } from "./dto/request.js";
+import type { CreateProjectInput, RemoveMemberInput } from "./dto/request.js";
 
 const TAG_NOT_FOUND = "존재하지 않는 기술 스택이나 포지션이 있습니다";
 
@@ -159,4 +160,37 @@ export const listProjectMembers = async (userId: string, projectId: string) => {
       joinedAt,
     })),
   };
+};
+
+/**
+ * 팀장이 현재 팀원을 추방한다. 팀원 기록에 나간 시각과 사유를 남기고(추방된 사람은 이 프로젝트에 다시 지원할 수 없다),
+ * 추방된 사람에게 알림을 보낸다. 알림 저장이 실패해도 추방은 성공으로 둔다.
+ * 검사 순서: 프로젝트 존재(404, 삭제 포함) → 팀장 여부(403) → 대상이 팀장(400) → 대상이 현재 팀원(404)
+ */
+export const removeProjectMember = async (
+  userId: string,
+  projectId: string,
+  targetUserId: string,
+  { reason }: RemoveMemberInput,
+) => {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { name: true, leaderId: true, deletedAt: true },
+  });
+  if (!project || project.deletedAt) throw httpError(404, "프로젝트를 찾을 수 없습니다");
+  if (project.leaderId !== userId) throw httpError(403, "프로젝트 팀장만 팀원을 추방할 수 있습니다");
+  if (targetUserId === project.leaderId) throw httpError(400, "팀장은 추방할 수 없습니다");
+
+  // 현재 팀원 기록만 바꾼다. 동시에 두 번 추방하면 두 번째는 바꿀 기록이 없어 404
+  const { count } = await prisma.projectMember.updateMany({
+    where: { projectId, userId: targetUserId, role: "MEMBER", leftAt: null },
+    data: { leftAt: new Date(), removalReason: reason },
+  });
+  if (count === 0) throw httpError(404, "현재 팀원이 아닙니다");
+
+  try {
+    await createNotification(targetUserId, `「${project.name}」 팀에서 추방되었어요.`);
+  } catch (err) {
+    console.error("추방 알림 저장 실패", err);
+  }
 };

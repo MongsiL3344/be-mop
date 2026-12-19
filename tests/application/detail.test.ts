@@ -34,7 +34,7 @@ describe("GET /applications/:id 지원서 상세", () => {
       const profilePosition = await prisma.position.findFirstOrThrow({ where: { name: "프로필 포지션 a" } });
       const applied = await agent
         .post(APPLICATIONS)
-        .send(applyBody(recruitmentId, backendPP.id, { portfolioLinks: ["https://a.dev"] }));
+        .send(applyBody(recruitmentId, backendPP.id));
 
       const res = await leaderAgent.get(url(applied.body.id));
 
@@ -42,7 +42,6 @@ describe("GET /applications/:id 지원서 상세", () => {
       expect(res.body).toEqual({
         id: applied.body.id,
         introduction: "안녕하세요, 백엔드 개발자입니다.",
-        portfolioLinks: ["https://a.dev"],
         status: "SUBMITTED",
         waitlistRank: null,
         offeredAt: null,

@@ -10,18 +10,10 @@ const introductionSchema = z
   }, "자기소개는 1자 이상 2000자 이하여야 합니다")
   .refine((introduction) => !/[^\P{Cc}\n\t]/u.test(introduction), "자기소개에 줄바꿈·탭 외 제어문자를 쓸 수 없습니다");
 
-// http(s) 주소만, 500자 이하. 0~5개, 같은 주소 중복 금지. 생략하면 빈 목록
-const portfolioLinksSchema = z
-  .array(z.string().trim().max(500).pipe(z.url({ protocol: /^https?$/, hostname: z.regexes.domain })))
-  .max(5)
-  .refine((links) => new Set(links).size === links.length, "같은 링크를 두 번 넣을 수 없습니다")
-  .default([]);
-
 export const createApplicationSchema = z.object({
   recruitmentId: z.uuid(),
   projectPositionId: z.uuid(),
   introduction: introductionSchema,
-  portfolioLinks: portfolioLinksSchema,
 });
 
 export type CreateApplicationInput = z.infer<typeof createApplicationSchema>;

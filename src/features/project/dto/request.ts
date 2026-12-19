@@ -56,3 +56,23 @@ export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export const projectIdParamSchema = z.object({
   id: z.uuid(),
 });
+
+// 팀원 추방 경로: 프로젝트 id와 추방할 사용자 id
+export const projectMemberParamSchema = z.object({
+  id: z.uuid(),
+  userId: z.uuid(),
+});
+
+// 추방 사유(필수): 앞뒤 공백 제거 후 1~200자(문자 수 기준), 줄바꿈·탭 외 제어문자 금지
+export const removeMemberSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .refine((reason) => {
+      const length = [...reason].length;
+      return length >= 1 && length <= 200;
+    }, "추방 사유는 1자 이상 200자 이하여야 합니다")
+    .refine((reason) => !/[^\P{Cc}\n\t]/u.test(reason), "추방 사유에 줄바꿈·탭 외 제어문자를 쓸 수 없습니다"),
+});
+
+export type RemoveMemberInput = z.infer<typeof removeMemberSchema>;
